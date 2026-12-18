@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ronda — Arisan, on-chain</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { font-family: system-ui, sans-serif; margin: 0; padding: 24px; max-width: 720px; margin-inline: auto; line-height: 1.55; }
+  h1 { margin-bottom: 4px; }
+  .sub { opacity: .75; margin-top: 0; }
+  .card { border: 1px solid color-mix(in srgb, currentColor 25%, transparent); border-radius: 12px; padding: 16px 20px; margin: 16px 0; }
+  code { word-break: break-all; font-size: .9em; }
+  table { border-collapse: collapse; width: 100%; }
+  td, th { text-align: left; padding: 6px 8px; border-bottom: 1px solid color-mix(in srgb, currentColor 15%, transparent); }
+  .paid { color: #1a9e54; font-weight: 600; }
+  .waiting { opacity: .65; }
+  button { font: inherit; padding: 8px 16px; border-radius: 8px; cursor: pointer; }
+  input { font: inherit; padding: 8px; border-radius: 8px; width: 100%; box-sizing: border-box; }
+  .err { color: #d33; }
+</style>
+</head>
+<body>
+<h1>🌀 Ronda</h1>
+<p class="sub">Arisan — rotating savings circles — escrowed by a Soroban contract on Stellar testnet.
+No organizer holds the pot, no paper ledger: contributions are locked by the contract and the
+full pot is released automatically to each round's recipient.</p>
+
+<div class="card">
+  <strong>Contract (testnet)</strong><br>
+  <code id="contract-id">CDPIQR4C5WGRFGW4PU6VNQHHLQ5OFS2ZVGJUJZ5EXF2PJOMZ4HEJR63W</code><br>
+  <a id="explorer-link" href="#" target="_blank" rel="noopener">View on Stellar Expert (testnet)</a>
+</div>
+
+<div class="card">
+  <label for="circle-id"><strong>Look up a circle</strong></label>
+  <p>
+    <input id="circle-id" type="number" min="0" value="0">
+  </p>
+  <button id="load">Load circle state</button>
+  <div id="result" style="margin-top:16px"></div>
+</div>
+
+<div class="card">
+  <strong>How it works</strong>
+  <ol>
+    <li>An organizer creates a circle: member list (in payout order) + fixed contribution.</li>
+    <li>Every round, each member contributes the same amount into contract escrow.</li>
+    <li>The moment the last member contributes, the whole pot pays out to that round's recipient.</li>
+    <li>After as many rounds as there are members, everyone has received the pot exactly once.</li>
+  </ol>
+  <p>Contributing is done with the Stellar CLI demo script in this repo
+  (<code>scripts/demo.sh</code>) — a wallet-connected contribute flow (Freighter/Varial)
+  is the next step, not part of this hackathon build.</p>
+</div>
+
+<script>
+const CONTRACT_ID = "CDPIQR4C5WGRFGW4PU6VNQHHLQ5OFS2ZVGJUJZ5EXF2PJOMZ4HEJR63W";
+const RPC = "https://soroban-testnet.stellar.org";
+document.getElementById("explorer-link").href =
+  "https://stellar.expert/explorer/testnet/contract/" + CONTRACT_ID;
+
+// Minimal read-only lookup: simulate get_circle via Soroban RPC.
+// XDR encoding is delegated to a tiny hand-rolled encoder for the single
+// u64 argument; decoding uses the RPC's diagnostic-free return value via
+// the `simulateTransaction` result parsed by stellar-sdk if present.
+async function loadCircle() {
+  const id = document.getElementById("circle-id").value;
+  const out = document.getElementById("result");
+  out.innerHTML = "Loading…";
+  try {
+    if (!window.StellarSdk) throw new Error("stellar-sdk not loaded (offline demo)");
+    const server = new StellarSdk.rpc.Server(RPC);
+    const account = await server.getAccount(
+      "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF");
+    const contract = new StellarSdk.Contract(CONTRACT_ID);
+    const tx = new StellarSdk.TransactionBuilder(account, {
+      fee: "100", networkPassphrase: StellarSdk.Networks.TESTNET,
+    }).addOperation(contract.call("get_circle",
+      StellarSdk.nativeToScVal(BigInt(id), { type: "u64" })))
+      .setTimeout(30).build();
+    const sim = await server.simulateTransaction(tx);
+    if (StellarSdk.rpc.Api.isSimulationError(sim)) throw new Error(sim.error);
+    const circle = StellarSdk.scValToNative(sim.result.retval);
+    render(circle);
+  } catch (e) {
+    out.innerHTML = '<p class="err">Could not load circle ' + id + ': ' + e.message +
+      '</p><p>Verify directly: <code>stellar contract invoke --id ' + CONTRACT_ID +
+      ' --network testnet -- get_circle --circle_id ' + id + '</code></p>';
+  }
+}
+
+function render(c) {
+  const rows = c.members.map((m, i) => {
+    const status = c.finished || i < c.round ? "received pot"
+      : i === c.round ? "receives this round" : "waiting";
+    return "<tr><td>" + (i + 1) + "</td><td><code>" + m + "</code></td><td>" + status + "</td></tr>";
+  }).join("");
+  document.getElementById("result").innerHTML =
+    "<p><strong>" + c.name + "</strong> — round " + (c.finished ? "done" : (c.round + 1) + " of " + c.members.length) +
+    ", contribution " + c.contribution.toString() + " base units, " +
+    c.paid_count + "/" + c.members.length + " contributed this round.</p>" +
+    "<table><tr><th>#</th><th>Member</th><th>Status</th></tr>" + rows + "</table>";
+}
+document.getElementById("load").addEventListener("click", loadCircle);
+</script>
+<script src="https://cdn.jsdelivr.net/npm/@stellar/stellar-sdk@13/dist/stellar-sdk.min.js"></script>
+</body>
+</html>
